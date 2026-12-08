@@ -50,7 +50,7 @@
 
 ## START-002: website controls provide no recovery when a navigation stalls
 
-- Status: fixed locally, pending release. Severity: 6/10. Affected windows can lose access to the website while the toolbar remains visible. Reopening the application is a workaround.
+- Status: recovery improvements released in v0.4.8. Severity: 6/10. Affected windows can lose access to the website while the toolbar remains visible. Reopening the application is a workaround.
 - Report: switching away from ChattyDock and returning sometimes leaves the website black, with no visible response to Reload or Home. The cause of the original foreground-switch incident remains unconfirmed.
 - Reproduction: load a fixture page and stall its next top-level request, then click Reload. The previous implementation waits indefinitely because the watchdog only covers the first navigation. A crashed or closed WebContents also needs to be handled independently of a stalled request.
 - Correction: request a repaint on focus or restore, show a bounded connecting state for Reload and Home, and replace a failed website view on either action. Replacement keeps the login profile and leaves other windows alone. Active downloads block replacement while the original view remains alive.

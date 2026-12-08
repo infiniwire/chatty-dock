@@ -6,7 +6,7 @@ Monday through Sunday. Preserve previous entries when recording future runs.
 ## Current state
 
 - Repository: `infiniwire/chatty-dock`; working checkout: `D:\Github\chatty-dock`.
-- Release status: **v0.3.8 published**. On 2026-11-22, the user authorized normal
+- Release status: **v0.4.8 published**. On 2026-11-22, the user authorized normal
   pushes and releases whether the repository is public or private. Do not
   change repository visibility from this maintenance task.
 - Version policy: three-part `A.B.C`. A daily emergency or weekly maintenance
@@ -18,14 +18,16 @@ Monday through Sunday. Preserve previous entries when recording future runs.
 - Release workflow configuration at commit `2f7afe1` has a separate
   `update-install` job parallel to the three platform builds, and ordinary CI
   does not run the update installation test.
-- UPD-004 and the SEC-001 mitigation were released in v0.3.6. The reported
-  intermittent black screen still needs confirmation. TEST-002, an intermittent
-  Apple Silicon integration timeout and cleanup hang, remains under investigation.
-- Latest stable release: [v0.3.8](https://github.com/infiniwire/chatty-dock/releases/tag/v0.3.8),
-  commit `fbd42cae423119d31941093f9b7cf06fd378caaf`. Downloaded packages and
-  manifests passed checksum verification. Repository visibility is public.
-- Completed periods: November 2026 monthly and the November 16–22 and
-  November 23–29 weekly cycles. No release job is in progress or failed.
+- UPD-004 and the SEC-001 mitigation were released in v0.3.6. START-002
+  recovery improvements shipped in v0.4.8; the original intermittent black
+  screen still needs confirmation. The validated Issue 1 work also shipped in
+  v0.4.8. No validated fixes from this release remain in the backlog. TEST-002,
+  the intermittent Apple Silicon integration timeout, remains under investigation.
+- Latest stable release: [v0.4.8](https://github.com/infiniwire/chatty-dock/releases/tag/v0.4.8),
+  commit `ee11b6a54bea05eb7902c1eab5cd7077af02863b`. All eight assets passed
+  anonymous download and checksum verification. Repository visibility is public.
+- Completed periods: November and December 2026 monthly, and the November
+  16–22, November 23–29 and December 7–13 weekly cycles. No release remains pending.
 
 ## 2026-11-02 — initial local assessment
 
@@ -602,11 +604,36 @@ fixture`, rather than the new application shell. The test now identifies
   the Windows emoji panel and a new production installation upgrade remain
   unverified. No new product defect was established by this validation.
 
+## 2026-12-07 — v0.4.8 stable release
+
+- The user requested publication. The December monthly increment took priority
+  and advanced v0.3.8 to v0.4.8. This release also covers the December 7–13 week.
+- The release includes anonymous background update checks with a toolbar
+  install action, START-002 website recovery, and Issue 1 editing and
+  session-only camera and microphone permissions.
+- Formatting, lint, TypeScript, 66 unit cases, Windows source integration, and
+  a fresh signed-out live ChatGPT check passed locally. The local integration
+  run isolated the system clipboard. Windows Device Guard blocked the unsigned
+  local build; its packaged suite passed on the hosted Windows runner.
+- The first Apple Silicon release attempt hit an aborted fixture navigation;
+  the same tagged commit passed after a rerun. The Windows, Intel Mac and Apple
+  Silicon Mac builds and Windows installation upgrade passed in the final
+  [release workflow](https://github.com/infiniwire/chatty-dock/actions/runs/47970521405).
+  The upgrade fixture verified toolbar confirmation, download integrity,
+  installation, restart, and profile preservation. Real account access was not
+  tested. Mac builds are ad-hoc signed and require manual installation.
+- GitHub reports [v0.4.8](https://github.com/infiniwire/chatty-dock/releases/tag/v0.4.8)
+  as Latest and stable. All five public packages and both update manifests
+  matched `SHA256SUMS.txt`. Both manifests report `0.4.8` and their SHA-512
+  entries match the downloaded files. Evidence is under
+  `artifacts/maintenance/release-0.4.8-20261207`.
+
 ## Issue and backlog register
 
 | ID        | Score        | Status                                      | Fix commit            | Verification                                                               |
 | --------- | ------------ | ------------------------------------------- | --------------------- | -------------------------------------------------------------------------- |
 | START-001 | 5/10         | Mitigation released in v0.3.4               | `cef0d0f`             | Fixture failed before and passed after; original report needs confirmation |
+| START-002 | 6/10         | Recovery improvements released in v0.4.8    | `ee11b6a`             | Stalled reload, renderer crash, and closed-view regressions passed         |
 | AUTH-001  | Not rescored | Previously documented; real sign-in pending | See `known-issues.md` | Fresh manual provider login not verified                                   |
 | TEST-001  | 0/10         | Test harness correction released in v0.3.5  | `4a9c2d7`, `2b1a06b`  | Prior CI failure; source, packaged and three-platform CI checks passed     |
 | SEC-001   | 8/10         | Mitigation released in v0.3.6               | `82f8a67`             | Advisory removed from audit; app, packaged and three-platform CI passed    |
