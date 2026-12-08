@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+## 0.4.8
+
+- Check for stable updates at startup and periodically. Show Update next to Downloads and install only after the user selects it.
+- Add a website context menu with editing commands, safe link and image address actions, and the native Windows emoji picker.
+- Remember approved microphone and camera permissions for the current app session, separately by login profile and website origin.
+- Recover the website view with Reload or Home if its renderer stops, and show a retry prompt when either action stalls.
+
 ## 0.3.8
 
 - Bound individual Electron integration scenarios so an unresponsive application call fails with evidence rather than stalling the release job.

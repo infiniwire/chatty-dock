@@ -264,15 +264,16 @@ export function SettingsPanel({
             )}
             <button
               className="action-button"
-              disabled={busy || updating}
+              disabled={busy || updating || state.update.stage === 'ready'}
               onClick={() => void perform({ type: 'updates' })}
             >
               <RefreshCw aria-hidden="true" />
               {state.update.stage === 'checking' ? 'Checking…' : 'Check for updates'}
             </button>
             <p className="field-help">
-              New releases download at startup and install with a restart. Active file downloads
-              finish first. Save unsent messages before restarting.
+              New releases download in the background. Select Update next to Downloads to install
+              and restart. Active file downloads finish first. Save unsent messages before
+              restarting.
             </p>
             <p className="field-help">No GitHub account is needed to receive public updates.</p>
             {state.platform === 'darwin' && (

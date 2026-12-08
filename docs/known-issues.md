@@ -48,6 +48,14 @@
 - Correction included in 0.3.4: show a local connecting state until the initial navigation commits, and offer retry after 20 seconds. Retry reloads the saved safe location when no website URL has committed. The timeout does not inspect page or account content.
 - Regression: `npm run test:startup` initially failed because no Retry button appeared; after the correction it passed for source and packaged Windows builds. The synthetic timeout is shortened in isolated test mode. `artifacts/startup-recovery.png` captures the fixture's retry UI. Real user sessions and other possible causes of a black page remain unverified.
 
+## START-002: website controls provide no recovery when a navigation stalls
+
+- Status: fixed locally, pending release. Severity: 6/10. Affected windows can lose access to the website while the toolbar remains visible. Reopening the application is a workaround.
+- Report: switching away from ChattyDock and returning sometimes leaves the website black, with no visible response to Reload or Home. The cause of the original foreground-switch incident remains unconfirmed.
+- Reproduction: load a fixture page and stall its next top-level request, then click Reload. The previous implementation waits indefinitely because the watchdog only covers the first navigation. A crashed or closed WebContents also needs to be handled independently of a stalled request.
+- Correction: request a repaint on focus or restore, show a bounded connecting state for Reload and Home, and replace a failed website view on either action. Replacement keeps the login profile and leaves other windows alone. Active downloads block replacement while the original view remains alive.
+- Verification: the added startup recovery check first failed because no Retry button appeared after a stalled reload. After the fix, it recovers through Home and covers both a forced renderer crash and a closed view, including isolated profile storage across recovery. Local evidence is under `artifacts/maintenance/webview-recovery-20261207`.
+
 ## UPD-002: a new file download can be interrupted by an update restart
 
 - Status: correction included in 0.2.4.

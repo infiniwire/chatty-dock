@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { _electron as electron, expect } from '@playwright/test';
 import { startGitHubUpdateFixture } from './github-update-fixture.mjs';
 
 if (process.platform !== 'win32' || process.env.CI !== 'true')
@@ -52,15 +53,16 @@ const payload = await fs.readFile(targetInstaller);
 const filename = path.basename(targetInstaller);
 const server = await startGitHubUpdateFixture(target, filename, payload);
 const { origin, requests } = server;
-let started;
+let application;
 try {
   await execute(baselineInstaller, ['/S', `/D=${installDir}`]);
   await fs.access(executable);
   // Separate product name/app ID keep this test away from production installations.
-  started = spawn(executable, ['--dock-update-test'], {
+  application = await electron.launch({
+    executablePath: executable,
+    args: ['--dock-update-test'],
     env: { ...process.env, DOCK_UPDATE_E2E_FEED: origin, GH_TOKEN: '', GITHUB_TOKEN: '' },
-    windowsHide: true,
-    stdio: 'ignore',
+    timeout: 45000,
   });
   const settingsFile = path.join(userData, 'settings.json');
   await waitFor(
@@ -68,9 +70,39 @@ try {
     'baseline startup',
   );
   const original = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
+  let shell;
+  await expect
+    .poll(
+      () => {
+        shell = application
+          .context()
+          .pages()
+          .find((page) => page.url().startsWith('dock://ui/'));
+        return Boolean(shell);
+      },
+      { timeout: 45000 },
+    )
+    .toBe(true);
+  const install = shell.getByRole('button', { name: 'Install update', exact: true });
+  await expect(install).toBeEnabled({ timeout: 90000 });
+  await expect(shell.locator('.downloads-button + .toolbar-update')).toHaveCount(1);
+  await expect(install).toHaveAttribute('title', /install update and restart/i);
+  await shell.getByRole('button', { name: 'Settings', exact: true }).click();
+  await shell
+    .getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('button', { name: 'Updates', exact: true })
+    .click();
+  await expect(shell.getByRole('status').filter({ hasText: 'Update ready.' })).toBeVisible({
+    timeout: 90000,
+  });
+  if (JSON.parse(await fs.readFile(settingsFile, 'utf8')).lastAppVersion !== baseline)
+    throw new Error('The update installed before the toolbar button was clicked.');
+  await install.click().catch((error) => {
+    if (!shell.isClosed()) throw error;
+  });
   await waitFor(
     async () => JSON.parse(await fs.readFile(settingsFile, 'utf8')).lastAppVersion === target,
-    'download, silent installation, and automatic relaunch',
+    'silent installation after the toolbar click and automatic relaunch',
   );
   const updated = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
   if (!requests.metadata || !requests.payload)
@@ -87,11 +119,12 @@ try {
     authenticatedRequests: requests.authenticated,
     installedPath: executable,
     persistedProfile: true,
+    requestedFromToolbar: true,
     restartedVersion: updated.lastAppVersion,
   };
   await fs.writeFile(path.join(root, 'result.json'), JSON.stringify(result, null, 2));
   console.log(
-    `PASS installed ${baseline} → ${target}: startup check, SHA-512 download validation, silent installation, automatic restart, and profile preservation.`,
+    `PASS installed ${baseline} → ${target}: startup check, SHA-512 validation, toolbar confirmation, silent installation, restart, and profile preservation.`,
   );
 } catch (error) {
   await fs.writeFile(
@@ -113,5 +146,5 @@ try {
     ],
     { windowsHide: true },
   ).catch(() => {});
-  started?.unref();
+  await application?.close().catch(() => {});
 }

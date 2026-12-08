@@ -35,6 +35,8 @@ import { Updates } from './updates';
 import { ChatTypography, toolbarHeight } from './typography';
 import { SignInTrace } from './sign-in-trace';
 import { WindowSurface, surfaceCookieHeader } from './window-surface';
+import { MediaPermissions } from './media-permissions';
+import { showContextMenu } from './context-menu';
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'dock', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -71,12 +73,15 @@ if (!locked) app.quit();
 type WindowEntry = {
   win: BrowserWindow;
   view: WebContentsView;
+  contents: WebContents;
   profileId: string;
   windowNumber: number;
   panel: Panel;
   loading: boolean;
   starting: boolean;
   error: string | null;
+  websiteNeedsReplacement: boolean;
+  navigateWebsite: (url?: string) => void;
   notice: string | null;
   title: string;
   fontSize: number;
@@ -150,7 +155,7 @@ function updateApplicationIcons(): void {
 }
 function emit(entry: WindowEntry): void {
   if (entry.win.isDestroyed() || entry.win.webContents.isLoadingMainFrame()) return;
-  const contents = entry.view.webContents;
+  const contents = entry.contents;
   const snapshot: Snapshot = {
     settings: store.settings,
     profileId: entry.profileId,
@@ -186,7 +191,8 @@ function emit(entry: WindowEntry): void {
   )
     entry.toolbarMenu.webContents.send('dock:state', snapshot);
   entry.win.setTitle(windowTitle(entry.profileId, entry.windowNumber));
-  entry.view.setVisible(entry.panel === 'none' && !entry.error && !entry.starting);
+  if (!contents.isDestroyed())
+    entry.view.setVisible(entry.panel === 'none' && !entry.error && !entry.starting);
 }
 function changed(): void {
   if (broadcastTimer) return;
@@ -228,7 +234,7 @@ function closeToolbarMenu(entry: WindowEntry, focus?: 'trigger' | 'parent'): voi
             : 'document.querySelector("[data-profile-trigger]")?.focus()',
         )
         .catch(() => {});
-    } else if (entry.panel === 'none') entry.view.webContents.focus();
+    } else if (entry.panel === 'none' && !entry.contents.isDestroyed()) entry.contents.focus();
     else entry.win.webContents.focus();
   }
 }
@@ -386,7 +392,27 @@ function configureSession(profileId: string): Session {
     }
     callback({ requestHeaders: details.requestHeaders });
   });
-  ses.setPermissionCheckHandler(() => false);
+  const media = new MediaPermissions(fixture);
+  ses.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+    if (permission !== 'media' || !contents || !windows.has(owners.get(contents.id) ?? -1))
+      return false;
+    const origin = media.origin(
+      details.requestingUrl ?? requestingOrigin,
+      contents.getURL(),
+      details.isMainFrame,
+    );
+    if (
+      !origin ||
+      media.origin(requestingOrigin, contents.getURL(), details.isMainFrame) !== origin
+    )
+      return false;
+    if (
+      details.securityOrigin &&
+      media.origin(details.securityOrigin, contents.getURL(), details.isMainFrame) !== origin
+    )
+      return false;
+    return media.has(origin, media.types([details.mediaType]));
+  });
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     if (
       permission !== 'media' ||
@@ -397,30 +423,67 @@ function configureSession(profileId: string): Session {
       return;
     }
     const owner = windows.get(owners.get(contents.id) ?? -1);
-    if (!owner) {
+    const origin = media.origin(details.requestingUrl, contents.getURL(), details.isMainFrame);
+    const mediaDetails = details as Electron.MediaAccessPermissionRequest;
+    const types = media.types(mediaDetails.mediaTypes);
+    if (
+      !owner ||
+      !origin ||
+      (mediaDetails.mediaTypes?.length && !types.length) ||
+      (mediaDetails.securityOrigin &&
+        media.origin(mediaDetails.securityOrigin, contents.getURL(), details.isMainFrame) !==
+          origin)
+    ) {
       callback(false);
       return;
     }
+    if (media.has(origin, types)) {
+      callback(true);
+      return;
+    }
+    const requested =
+      types.length === 2
+        ? 'microphone and camera'
+        : types[0] === 'audio'
+          ? 'microphone'
+          : types[0] === 'video'
+            ? 'camera'
+            : 'microphone or camera';
     void dialog
       .showMessageBox(owner.win, {
         type: 'question',
         title: 'Media permission',
-        message: 'Allow this ChatGPT page to use your microphone or camera?',
+        message: `Allow this ChatGPT page to use your ${requested}?`,
         detail:
-          'This approval applies to this request only. Your operating system may also ask for permission.',
+          'Approval lasts until the app closes and applies only to this login profile and website. Your operating system may also ask for permission.',
         buttons: ['Deny', 'Allow'],
         defaultId: 0,
         cancelId: 0,
       })
-      .then((result) => callback(result.response === 1))
+      .then((result) => {
+        const allowed =
+          result.response === 1 &&
+          !contents.isDestroyed() &&
+          !owner.win.isDestroyed() &&
+          owner.profileId === profileId &&
+          owners.get(contents.id) === owner.win.id &&
+          media.origin(details.requestingUrl, contents.getURL(), details.isMainFrame) === origin;
+        if (allowed) media.remember(origin, types);
+        callback(allowed);
+      })
       .catch(() => callback(false));
   });
   downloads.attach(ses, profileId);
   return ses;
 }
 function secureRemote(contents: WebContents, profileId: string, ownerId: number): void {
-  owners.set(contents.id, ownerId);
-  contents.once('destroyed', () => owners.delete(contents.id));
+  const id = contents.id;
+  owners.set(id, ownerId);
+  contents.once('destroyed', () => owners.delete(id));
+  contents.on('context-menu', (_event, params) => {
+    const owner = BrowserWindow.fromWebContents(contents) ?? windows.get(ownerId)?.win;
+    if (owner) showContextMenu(contents, owner, params, openExternal, fixture);
+  });
   const trace = (event: Parameters<SignInTrace['record']>[0], url: string, code?: number): void => {
     const owner = windows.get(ownerId);
     const kind = urlKind(url, fixture);
@@ -498,10 +561,15 @@ function homeFor(id: string): string {
   const saved = store.settings.lastLocations[id];
   return saved && urlKind(saved, fixture) === 'content' ? saved : fixture ? `${fixture}/` : HOME;
 }
-function attachView(entry: WindowEntry): void {
+function attachView(
+  entry: WindowEntry,
+  url = homeFor(entry.profileId),
+  mode?: WindowSurface['value'],
+): void {
   entry.typography?.dispose();
   entry.surface?.dispose();
   const surface = new WindowSurface();
+  surface.value = mode;
   entry.surface = surface;
   entry.fontSize = 16;
   const view = new WebContentsView({
@@ -516,13 +584,13 @@ function attachView(entry: WindowEntry): void {
     },
   });
   entry.view = view;
-  entry.error = null;
-  entry.loading = true;
-  entry.starting = true;
+  const contents = view.webContents;
+  entry.contents = contents;
+  entry.websiteNeedsReplacement = false;
   view.setVisible(false);
   entry.win.contentView.addChildView(view);
   resize(entry);
-  const contents = view.webContents;
+  const isCurrent = (): boolean => entry.view === view && !entry.win.isDestroyed();
   surface.attach(contents, (url) => urlKind(url, fixture) === 'content');
   contents.setZoomFactor(store.settings.zoom);
   secureRemote(contents, entry.profileId, entry.win.id);
@@ -531,7 +599,7 @@ function attachView(entry: WindowEntry): void {
     entry.win.webContents,
     () => !contents.isDestroyed() && urlKind(contents.getURL(), fixture) === 'content',
     (fontSize) => {
-      if (entry.win.isDestroyed() || entry.view.webContents !== contents) return;
+      if (!isCurrent()) return;
       entry.fontSize = fontSize;
       resize(entry);
       changed();
@@ -546,27 +614,41 @@ function attachView(entry: WindowEntry): void {
   const armStartupTimer = (): void => {
     clearTimeout(startupTimer);
     startupTimer = setTimeout(() => {
-      if (contents.isDestroyed() || entry.view.webContents !== contents || !entry.starting) return;
+      if (!isCurrent() || contents.isDestroyed() || !entry.starting) return;
       entry.loading = false;
-      entry.error = 'The page is taking too long to start. Check your connection and retry.';
+      entry.error = 'The page is taking too long to load. Check your connection and retry.';
       changed();
     }, startupTimeout);
   };
-  contents.once('destroyed', () => clearTimeout(startupTimer));
+  const websiteUnavailable = (message: string): void => {
+    clearTimeout(startupTimer);
+    if (!isCurrent()) return;
+    entry.websiteNeedsReplacement = true;
+    entry.starting = false;
+    entry.loading = false;
+    entry.error = message;
+    changed();
+  };
+  contents.once('destroyed', () =>
+    websiteUnavailable('The website view closed. Reload to recover this window.'),
+  );
   contents.on('did-start-loading', () => {
+    if (!isCurrent() || entry.websiteNeedsReplacement) return;
     entry.loading = true;
-    if (entry.starting) armStartupTimer();
     changed();
   });
   contents.on('did-stop-loading', () => {
+    if (!isCurrent()) return;
     entry.loading = false;
     changed();
   });
   contents.on('page-title-updated', (_event, title) => {
+    if (!isCurrent()) return;
     entry.title = title.slice(0, 200);
     changed();
   });
   const location = (): void => {
+    if (!isCurrent() || entry.websiteNeedsReplacement) return;
     const raw = contents.getURL();
     if (urlKind(raw, fixture) === 'content') {
       const url = new URL(raw);
@@ -575,17 +657,18 @@ function attachView(entry: WindowEntry): void {
       store.settings.lastLocations[entry.profileId] = url.href;
       store.changed();
     }
-    entry.error = null;
     changed();
   };
   contents.on('did-navigate', () => {
+    if (!isCurrent() || entry.websiteNeedsReplacement) return;
     clearTimeout(startupTimer);
     entry.starting = false;
+    entry.error = null;
     location();
   });
   contents.on('did-navigate-in-page', location);
   contents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-    if (isMainFrame && code !== -3) {
+    if (isCurrent() && !entry.websiteNeedsReplacement && isMainFrame && code !== -3) {
       clearTimeout(startupTimer);
       entry.starting = false;
       entry.error = `The page could not load (network code ${code}). Check your connection and retry. Some sign-in providers restrict embedded browsers.`;
@@ -594,21 +677,28 @@ function attachView(entry: WindowEntry): void {
     }
   });
   contents.on('render-process-gone', () => {
-    clearTimeout(startupTimer);
-    entry.starting = false;
-    entry.error = 'The website renderer stopped. Reload to recover this window.';
-    entry.loading = false;
-    changed();
+    websiteUnavailable('The website renderer stopped. Reload to recover this window.');
   });
-  armStartupTimer();
-  void contents.loadURL(homeFor(entry.profileId)).catch(() => {
-    /* did-fail-load provides a safe user-facing error. */
+  contents.on('unresponsive', () => {
+    websiteUnavailable('The website stopped responding. Reload to recover this window.');
   });
+  entry.navigateWebsite = (target) => {
+    if (contents.isLoadingMainFrame()) contents.stop();
+    entry.error = null;
+    entry.loading = true;
+    entry.starting = true;
+    armStartupTimer();
+    emit(entry);
+    if (target) void contents.loadURL(target).catch(() => {});
+    else contents.reload();
+  };
+  entry.navigateWebsite(url);
 }
 function resize(entry: WindowEntry): void {
   const [width, height] = entry.win.getContentSize();
   const top = toolbarHeight(entry.fontSize);
-  entry.view?.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
+  if (!entry.contents.isDestroyed())
+    entry.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
 }
 async function createWindow(profileId = store.settings.defaultProfileId): Promise<WindowEntry> {
   requireProfile(profileId);
@@ -662,6 +752,19 @@ async function createWindow(profileId = store.settings.defaultProfileId): Promis
   win.on('page-title-updated', (event) => event.preventDefault());
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.on('did-finish-load', () => emit(entry));
+  const repaintWebsite = (): void => {
+    const contents = entry.contents;
+    if (
+      entry.panel === 'none' &&
+      !entry.starting &&
+      !entry.error &&
+      !contents.isDestroyed() &&
+      !contents.isCrashed()
+    )
+      contents.invalidate();
+  };
+  win.on('focus', repaintWebsite);
+  win.on('restore', repaintWebsite);
   win.on('resize', () => {
     closeToolbarMenu(entry);
     resize(entry);
@@ -684,9 +787,9 @@ async function createWindow(profileId = store.settings.defaultProfileId): Promis
     windows.delete(win.id);
     for (const popup of popups.values())
       if (owners.get(popup.win.webContents.id) === win.id) popup.win.close();
-    if (!entry.view.webContents.isDestroyed()) {
+    if (!entry.contents.isDestroyed()) {
       if (downloads.hasActive(undefined, win.id)) retired.set(win.id, entry.view);
-      else entry.view.webContents.close();
+      else entry.contents.close();
     }
     changed();
   });
@@ -728,10 +831,10 @@ async function execute(
   command: Command,
   fromToolbarMenu = false,
 ): Promise<unknown> {
-  const contents = entry.view.webContents;
+  const contents = entry.contents;
   const setZoom = (factor: number): void => {
     for (const item of windows.values()) {
-      item.view.webContents.setZoomFactor(factor);
+      if (!item.contents.isDestroyed()) item.contents.setZoomFactor(factor);
       item.typography?.refreshScale();
     }
     store.settings.zoom = factor;
@@ -879,11 +982,12 @@ async function execute(
       entry.signInTrace.clear();
       for (const popup of popups.values())
         if (owners.get(popup.win.webContents.id) === entry.win.id) popup.win.close();
-      entry.win.contentView.removeChildView(entry.view);
-      entry.view.webContents.close();
+      const previous = entry.view;
+      entry.win.contentView.removeChildView(previous);
       entry.profileId = command.id;
       entry.panel = 'none';
       attachView(entry);
+      if (!contents.isDestroyed()) contents.close();
       break;
     }
     case 'zoom-set':
@@ -898,17 +1002,31 @@ async function execute(
           if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
           break;
         case 'reload':
-          entry.error = null;
-          if (isEmbeddedURL(contents.getURL(), fixture)) contents.reload();
-          else {
-            entry.starting = true;
-            void contents.loadURL(homeFor(entry.profileId)).catch(() => {});
+        case 'home': {
+          const home = command.action === 'home';
+          const destroyed = contents.isDestroyed();
+          if (destroyed || entry.websiteNeedsReplacement || contents.isCrashed()) {
+            if (!destroyed && downloads.hasActive(undefined, entry.win.id)) {
+              entry.error = 'Finish or cancel this window’s downloads before reconnecting.';
+              break;
+            }
+            const previous = entry.view;
+            const target = home ? (fixture ? `${fixture}/` : HOME) : homeFor(entry.profileId);
+            entry.win.contentView.removeChildView(previous);
+            attachView(entry, target, entry.surface?.value);
+            if (!destroyed) contents.close();
+          } else {
+            const target = home
+              ? fixture
+                ? `${fixture}/`
+                : HOME
+              : isEmbeddedURL(contents.getURL(), fixture)
+                ? undefined
+                : homeFor(entry.profileId);
+            entry.navigateWebsite(target);
           }
           break;
-        case 'home':
-          entry.error = null;
-          void contents.loadURL(fixture ? `${fixture}/` : HOME).catch(() => {});
-          break;
+        }
         case 'external':
           entry.signInTrace.record(
             'manual-browser',
@@ -974,6 +1092,9 @@ async function execute(
       break;
     case 'updates':
       await updates.check();
+      break;
+    case 'install-update':
+      await updates.requestInstall();
       break;
     case 'project-page':
       await shell.openExternal(
@@ -1222,6 +1343,11 @@ if (locked)
         void updates.check().catch(() => {});
       }, 1500);
       updateTimer.unref();
+      const updateInterval = setInterval(
+        () => void updates.check().catch(() => {}),
+        4 * 60 * 60 * 1000,
+      );
+      updateInterval.unref();
     })
     .catch(() => {
       dialog.showErrorBox(

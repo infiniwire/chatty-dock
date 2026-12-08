@@ -36,7 +36,7 @@ describe('automatic update lifecycle', () => {
     canInstall.mockReturnValue(false);
     backend.emit('update-downloaded', { version: '0.3.0' });
     canInstall.mockReturnValue(true);
-    const pending = controller.maybeInstall();
+    const pending = controller.requestInstall();
     canInstall.mockReturnValue(false);
     finish();
     await pending;
@@ -56,7 +56,7 @@ describe('automatic update lifecycle', () => {
     canInstall.mockReturnValue(false);
     backend.emit('update-downloaded', { version: '0.3.0' });
     canInstall.mockReturnValue(true);
-    const pending = controller.maybeInstall();
+    const pending = controller.requestInstall();
     backend.emit('error', new Error('failed while flushing'));
     finish();
     await pending;
@@ -83,12 +83,12 @@ describe('automatic update lifecycle', () => {
       canInstall.mockReturnValue(false);
       backend.emit('update-downloaded', { version: '0.3.0' });
       canInstall.mockReturnValue(true);
-      const oldAttempt = controller.maybeInstall();
+      const oldAttempt = controller.requestInstall();
       backend.emit('error', new Error('retry required'));
       canInstall.mockReturnValue(false);
       backend.emit('update-downloaded', { version: '0.3.1' });
       canInstall.mockReturnValue(true);
-      const newAttempt = controller.maybeInstall();
+      const newAttempt = controller.requestInstall();
       if (outcome === 'resolve') finishOld();
       else rejectOld(new Error('old flush failed'));
       await oldAttempt;
@@ -125,7 +125,7 @@ describe('automatic update lifecycle', () => {
     expect(notes!.length).toBeLessThanOrEqual(4000);
     backend.emit('download-progress', { percent: 42 });
     backend.emit('update-downloaded', { version: '0.3.0' });
-    expect(controller.state.stage).toBe('waiting');
+    expect(controller.state.stage).toBe('ready');
     expect(controller.state.releaseNotes).toBe(notes);
     expect(controller.state.checkedAt).toBe(checkedAt);
   });
@@ -147,7 +147,7 @@ describe('automatic update lifecycle', () => {
     expect(controller.state.version).toBeUndefined();
     expect(JSON.stringify(controller.state)).not.toContain('secret-token');
   });
-  it('downloads stable updates, flushes state, installs silently and forces relaunch', async () => {
+  it('downloads automatically and installs only after an explicit request', async () => {
     const { backend, controller, prepare } = setup();
     expect(backend.autoDownload).toBe(true);
     expect(backend.allowDowngrade).toBe(false);
@@ -157,17 +157,26 @@ describe('automatic update lifecycle', () => {
     backend.emit('download-progress', { percent: 42 });
     expect(controller.state.percent).toBe(42);
     backend.emit('update-downloaded', { version: '0.1.2' });
-    await vi.waitFor(() => expect(backend.quitAndInstall).toHaveBeenCalledWith(true, true));
+    await controller.maybeInstall();
+    expect(controller.state.stage).toBe('ready');
+    expect(prepare).not.toHaveBeenCalled();
+    expect(backend.quitAndInstall).not.toHaveBeenCalled();
+    await controller.requestInstall();
+    expect(backend.quitAndInstall).toHaveBeenCalledWith(true, true);
     expect(prepare).toHaveBeenCalledOnce();
     expect(controller.state.stage).toBe('installing');
-    await controller.maybeInstall();
+    await controller.requestInstall();
     expect(backend.quitAndInstall).toHaveBeenCalledOnce();
   });
   it('waits for active transfers and never installs before the verified-download event', async () => {
     const { backend, controller, canInstall } = setup();
-    await controller.maybeInstall();
+    await controller.requestInstall();
     expect(backend.quitAndInstall).not.toHaveBeenCalled();
     canInstall.mockReturnValue(false);
+    backend.emit('update-available', { version: '0.1.2' });
+    await controller.requestInstall();
+    expect(controller.state.installRequested).toBe(true);
+    expect(backend.quitAndInstall).not.toHaveBeenCalled();
     backend.emit('update-downloaded', { version: '0.1.2' });
     await controller.maybeInstall();
     expect(controller.state.stage).toBe('waiting');
@@ -205,7 +214,8 @@ describe('automatic update lifecycle', () => {
     const { backend, controller, prepare } = setup();
     prepare.mockRejectedValueOnce(new Error('disk unavailable'));
     backend.emit('update-downloaded', { version: '0.1.2' });
-    await vi.waitFor(() => expect(controller.state.stage).toBe('error'));
+    await controller.requestInstall();
+    expect(controller.state.stage).toBe('error');
     expect(backend.quitAndInstall).not.toHaveBeenCalled();
   });
 });

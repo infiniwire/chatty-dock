@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startFixture } from './fixture.mjs';
+import { closeTestApplication } from './electron-test-cleanup.mjs';
 
 const fixture = await startFixture();
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dock-startup-'));
@@ -124,8 +125,74 @@ try {
     )
     .toBe('Dock test fixture');
   console.log('PASS stalled initial website load exposes a working retry.');
+
+  const website = (action, url) =>
+    application.evaluate(
+      ({ BrowserWindow }, { action, url }) => {
+        const win = BrowserWindow.getAllWindows().find((item) =>
+          item.getTitle().includes('Stalled'),
+        );
+        const contents = win.contentView.children[0].webContents;
+        switch (action) {
+          case 'load':
+            return contents.loadURL(url);
+          case 'seed':
+            return contents.executeJavaScript(
+              'localStorage.setItem("recovery-marker", "isolated")',
+            );
+          case 'marker':
+            return contents.executeJavaScript('localStorage.getItem("recovery-marker")');
+          case 'crash':
+            win.minimize();
+            contents.forcefullyCrashRenderer();
+            win.restore();
+            return;
+          case 'close':
+            return contents.close();
+          case 'id':
+            return contents.id;
+          case 'url':
+            return contents.getURL();
+          default:
+            throw new Error('Unknown fixture action');
+        }
+      },
+      { action, url },
+    );
+  const stalledURL = `${fixture.origin}/reload-hang-once`;
+  await website('load', stalledURL);
+  await page.getByRole('button', { name: 'Reload website', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible({
+    timeout: 5000,
+  });
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect.poll(() => website('url')).toBe(`${fixture.origin}/`);
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeHidden();
+  console.log('PASS stalled reload can return home.');
+
+  await website('load', stalledURL);
+  await website('seed');
+  const crashedId = await website('id');
+  await website('crash');
+  await expect(page.getByText(/website renderer stopped/i)).toBeVisible();
+  await page.getByRole('button', { name: 'Reload website', exact: true }).click();
+  await expect.poll(() => website('id')).not.toBe(crashedId);
+  await expect.poll(() => website('url')).toBe(stalledURL);
+  await expect.poll(() => website('marker')).toBe('isolated');
+  console.log(
+    'PASS reload replaces a crashed website view while keeping its profile and location.',
+  );
+
+  const closedId = await website('id');
+  await website('close');
+  await expect(page.getByText(/website view closed/i)).toBeVisible();
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect.poll(() => website('id')).not.toBe(closedId);
+  await expect.poll(() => website('url')).toBe(`${fixture.origin}/`);
+  await expect(owner.getByRole('button', { name: 'Retry', exact: true })).toBeHidden();
+  console.log('PASS Home recreates a closed website view without affecting the other window.');
 } finally {
-  if (application) await application.close();
+  if (application && !(await closeTestApplication(application))) process.exitCode = 1;
   await fixture.close();
   await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

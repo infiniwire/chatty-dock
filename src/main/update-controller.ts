@@ -125,8 +125,10 @@ export class UpdateController {
       this.set({
         ...this.state,
         ...releaseDetails(info),
-        stage: 'waiting',
-        message: 'Update verified. Waiting for file downloads before restarting…',
+        stage: this.state.installRequested ? 'waiting' : 'ready',
+        message: this.state.installRequested
+          ? 'Update verified. Waiting for file downloads before restarting…'
+          : 'Update ready. Select Install update to restart ChattyDock.',
         percent: 100,
       });
       void this.maybeInstall();
@@ -164,7 +166,16 @@ export class UpdateController {
     }
   }
   async maybeInstall(): Promise<void> {
-    if (!this.downloaded || this.installing || !this.canInstall()) return;
+    if (!this.state.installRequested || !this.downloaded || this.installing) return;
+    if (!this.canInstall()) {
+      if (this.state.stage !== 'waiting')
+        this.set({
+          ...this.state,
+          stage: 'waiting',
+          message: 'Waiting for file downloads before restarting…',
+        });
+      return;
+    }
     const attempt = ++this.installAttempt;
     this.installing = true;
     this.set({ ...this.state, stage: 'installing', message: 'Installing update and restarting…' });
@@ -188,5 +199,16 @@ export class UpdateController {
     } catch {
       if (attempt === this.installAttempt) this.fail();
     }
+  }
+  async requestInstall(): Promise<void> {
+    if (this.state.installRequested || !['downloading', 'ready'].includes(this.state.stage)) return;
+    this.set({
+      ...this.state,
+      installRequested: true,
+      message: this.downloaded
+        ? 'Preparing to install the update…'
+        : 'ChattyDock will restart after the update finishes downloading.',
+    });
+    await this.maybeInstall();
   }
 }

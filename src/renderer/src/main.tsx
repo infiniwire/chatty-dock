@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowRight, Download, House, Plus, RotateCw, Settings2, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CircleArrowUp,
+  Download,
+  House,
+  Plus,
+  RotateCw,
+  Settings2,
+  X,
+} from 'lucide-react';
 import type { Command, Diagnostic, DockBridge, Snapshot, Panel, Result } from '../../shared/model';
 import { DownloadsPanel, formatBytes } from './downloads';
 import { NewWindowPanel, ProfilesPanel, panelDescriptions } from './profiles';
@@ -110,6 +120,8 @@ function App(): React.JSX.Element {
   };
   if (!state) return <main className="startup">Starting ChattyDock…</main>;
   const active = state.downloads.filter((download) => download.active).length;
+  const update = state.update;
+  const updateAvailable = ['downloading', 'ready', 'waiting', 'installing'].includes(update.stage);
   const windowColor = windowColors[((state.windowNumber ?? 1) - 1) % windowColors.length];
   return (
     <>
@@ -216,6 +228,30 @@ function App(): React.JSX.Element {
               </span>
             )}
           </button>
+          {updateAvailable && (
+            <button
+              className="primary toolbar-update"
+              aria-label="Install update"
+              title={
+                update.installRequested ? update.message : 'Install update and restart ChattyDock'
+              }
+              disabled={
+                update.installRequested ||
+                update.stage === 'waiting' ||
+                update.stage === 'installing'
+              }
+              onClick={() => void run({ type: 'install-update' })}
+            >
+              <CircleArrowUp aria-hidden="true" />
+              <span className="toolbar-label">
+                {update.stage === 'installing'
+                  ? 'Installing…'
+                  : update.installRequested
+                    ? 'Waiting…'
+                    : 'Update'}
+              </span>
+            </button>
+          )}
           <WindowLayoutButton state={state} run={run} />
           <button
             className={`icon-button settings-button${state.panel === 'settings' ? ' is-selected' : ''}`}

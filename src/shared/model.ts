@@ -119,6 +119,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     action: z.enum(['start', 'stop', 'copy', 'clear']),
   }),
   z.object({ type: z.literal('updates') }),
+  z.object({ type: z.literal('install-update') }),
   z.object({ type: z.literal('project-page'), page: z.enum(['releases', 'repository']) }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
@@ -142,6 +143,7 @@ export type UpdateState = {
     | 'checking'
     | 'current'
     | 'downloading'
+    | 'ready'
     | 'waiting'
     | 'installing'
     | 'error'
@@ -153,6 +155,7 @@ export type UpdateState = {
   releaseDate?: string;
   releaseNotes?: string;
   percent?: number;
+  installRequested?: boolean;
 };
 export type Snapshot = {
   settings: Settings;

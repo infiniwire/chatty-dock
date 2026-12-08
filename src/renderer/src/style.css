@@ -143,6 +143,9 @@ button.primary:hover {
 .topbar .is-selected {
   background: var(--hover);
 }
+.topbar .toolbar-update {
+  flex-shrink: 0;
+}
 .download-count {
   display: inline-grid;
   place-items: center;

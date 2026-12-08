@@ -107,7 +107,7 @@ export class ChatTypography {
     this.refreshScale();
   };
   private run(code: string): Promise<unknown> {
-    if (this.remote.isDestroyed()) return Promise.resolve();
+    if (this.remote.isDestroyed() || this.remote.isCrashed()) return Promise.resolve();
     return this.remote.executeJavaScriptInIsolatedWorld(world, [{ code }]).catch(() => {});
   }
   private install = (): void => {

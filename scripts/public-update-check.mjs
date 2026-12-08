@@ -48,8 +48,10 @@ try {
     )
     .toBe(true);
   await shell.waitForFunction(() => Boolean(window.dock));
-  const result = await shell.evaluate(() => window.dock.command({ type: 'updates' }));
-  expect(result.ok).toBe(true);
+  if (!localFeed) {
+    const result = await shell.evaluate(() => window.dock.command({ type: 'updates' }));
+    expect(result.ok).toBe(true);
+  }
   const snapshot = () =>
     shell.evaluate(
       () =>
@@ -79,7 +81,11 @@ try {
   if (state.stage === 'error') throw new Error(`Public update check failed: ${state.message}`);
   expect(['current', 'downloading']).toContain(state.stage);
   expect(state.version).toMatch(/^\d+\.\d+\.\d+/);
+  await fs.mkdir('artifacts', { recursive: true });
   if (localFeed) {
+    const updateButton = shell.getByRole('button', { name: 'Install update', exact: true });
+    await expect(updateButton).toBeEnabled();
+    await expect(shell.locator('.downloads-button + .toolbar-update')).toHaveCount(1);
     expect(state.stage).toBe('downloading');
     expect(state.version).toBe('99.0.0');
     expect(localFeed.requests.feed).toBeGreaterThan(0);
@@ -87,8 +93,8 @@ try {
     expect(localFeed.requests.metadata).toBeGreaterThan(0);
     expect(localFeed.requests.payload).toBe(0);
     expect(localFeed.requests.authenticated).toBe(0);
+    await shell.locator('.topbar').screenshot({ path: 'artifacts/update-toolbar.png' });
   }
-  await fs.mkdir('artifacts', { recursive: true });
   await fs.writeFile(
     localFeed ? 'artifacts/public-update-fixture-check.json' : 'artifacts/public-update-check.json',
     JSON.stringify(

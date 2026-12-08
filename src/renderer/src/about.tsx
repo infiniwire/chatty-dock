@@ -16,7 +16,8 @@ const labels: Record<UpdateState['stage'], string> = {
   checking: 'Checking for updates',
   current: 'Up to date',
   downloading: 'Downloading an update',
-  waiting: 'Ready to restart',
+  ready: 'Update ready to install',
+  waiting: 'Waiting to restart',
   installing: 'Installing update',
   error: 'Update needs attention',
   unsupported: 'Manual update required',
@@ -107,7 +108,7 @@ export function AboutPanel({
           </div>
           <button
             className="action-button"
-            disabled={busy}
+            disabled={busy || state.update.stage === 'ready'}
             onClick={async () => {
               if (checking) return;
               setChecking(true);

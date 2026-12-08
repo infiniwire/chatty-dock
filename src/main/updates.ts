@@ -111,4 +111,7 @@ export class Updates {
   async maybeInstall(): Promise<void> {
     await this.controller?.maybeInstall();
   }
+  async requestInstall(): Promise<void> {
+    if (!this.publicFeedTest) await this.controller?.requestInstall();
+  }
 }
